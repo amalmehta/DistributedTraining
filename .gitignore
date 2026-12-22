@@ -5,3 +5,6 @@ __pycache__/
 runs/
 .DS_Store
 .claude/
+
+# Build notes, kept local
+/distributed_training_pytorch.md
