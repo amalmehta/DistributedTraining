@@ -8,7 +8,7 @@
   --text-2: #52514e;
   --text-3: #7a7974;
   --grid: #e8e6e1;
-  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #6a4ce2; --s6: #d9569a;
   --fwd: #2a78d6; --bwd: #eb6834;
   --m1: #9ec5f4; --m2: #5598e7; --m3: #1c5cab;
   --accent: #2a78d6;
@@ -19,7 +19,7 @@
     color-scheme: dark;
     --bg: #121211; --surface: #1a1a19; --surface-2: #232321; --border: #33332f;
     --text: #ffffff; --text-2: #c3c2b7; --text-3: #8e8d85; --grid: #2b2b28;
-    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #8a76ea; --s6: #e24d8b;
     --fwd: #3987e5; --bwd: #d95926;
     --m1: #86b6ef; --m2: #3987e5; --m3: #184f95;
     --accent: #3987e5; --code-bg: #232321;
@@ -29,7 +29,7 @@
   color-scheme: dark;
   --bg: #121211; --surface: #1a1a19; --surface-2: #232321; --border: #33332f;
   --text: #ffffff; --text-2: #c3c2b7; --text-3: #8e8d85; --grid: #2b2b28;
-  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #8a76ea; --s6: #e24d8b;
   --fwd: #3987e5; --bwd: #d95926;
   --m1: #86b6ef; --m2: #3987e5; --m3: #184f95;
   --accent: #3987e5; --code-bg: #232321;
@@ -93,18 +93,20 @@ h3 { font-size: 1rem; margin: 0 0 6px; display: flex; align-items: center; gap: 
 #diagram { width: 100%; height: auto; display: block; }
 .phase-text { margin: 8px 0 0; min-height: 3.1em; color: var(--text); }
 
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 16px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 16px; }
 .cards article { padding: 16px; }
 .cards p { margin: 0; color: var(--text-2); font-size: 0.93rem; }
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
 .dot.s1 { background: var(--s1); } .dot.s2 { background: var(--s2); }
 .dot.s3 { background: var(--s3); } .dot.s4 { background: var(--s4); }
+.dot.s5 { background: var(--s5); } .dot.s6 { background: var(--s6); }
 
 .chart-card { margin: 0 0 16px; padding: 16px; min-width: 0; }
 .chart-card figcaption { display: flex; flex-direction: column; margin-bottom: 8px; }
 .chart-card figcaption span { color: var(--text-2); font-size: 0.9rem; }
 .chart-box { position: relative; height: 260px; }
 .chart-box.tall { height: 340px; }
+.chart-box.rows { height: 310px; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.86rem; color: var(--text-2); margin-bottom: 6px; }
 .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
@@ -126,6 +128,7 @@ pre .c { color: var(--text-3); }
 
 @media (max-width: 640px) {
   .play { margin-left: 0; }
+  .seg button { padding: 6px 9px; font-size: 0.92rem; }
   section.wrap { padding-top: 40px; }
 }
 .diagram-scroll { overflow-x: auto; }

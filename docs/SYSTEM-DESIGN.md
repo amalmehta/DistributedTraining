@@ -74,7 +74,7 @@ flowchart LR
 | `muon.py` | Muon, written by hand: momentum, then five Newton–Schulz steps that push a matrix's singular values toward 1. Only the matrices inside Blocks use it; everything else stays on AdamW. Each strategy passes in its own way to bring a whole matrix together. |
 | `train.py` | The loop: fetch global batch → `strategy.train_step` → record loss and time. At the end, all ranks' memory/comm reports are gathered and rank 0 writes `metrics.json`. |
 | `scripts/benchmark.py` | Runs single, DDP×2/4, FSDP×2/4, pipeline×2/4 through real `torchrun`, computes each run's max loss gap vs single, runs the checkpoint demo (DDP×4 first half → save → FSDP×2 second half), writes `site/data/results.{json,js}`. |
-| `site/` | Static page. `app.js` draws the strategy diagrams as SVG (rank columns for single/DDP/FSDP; a GPipe time chart with a microbatch slider for pipeline) and the result charts with Chart.js. |
+| `site/` | Static page. `app.js` draws the strategy diagrams as SVG (rank columns for single/DDP/FSDP/tensor; a GPipe time chart with a microbatch slider for pipeline) and the result charts with Chart.js. |
 
 ## Main flows
 

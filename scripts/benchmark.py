@@ -132,6 +132,7 @@ def main():
         r["max_diff_vs_single"] = max(abs(a - b) for a, b in zip(r["losses"], base))
         print(f"{r['config']['strategy']:>8} x{r['world']}  final {r['final_loss']:.4f}  "
               f"max |diff| vs single {r['max_diff_vs_single']:.1e}  {r['tokens_per_s']:,.0f} tok/s")
+        r["config"].pop("out", None)   # a folder on this computer; the site doesn't need it
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps({"runs": results, "resume": resume, "precision": precision, "tensor": tensor, "muon": muon}, indent=1)

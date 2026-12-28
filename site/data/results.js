@@ -15,8 +15,7 @@ window.RESULTS = {
     "weight_decay": 0.01,
     "seed": 0,
     "data_seed": 1234,
-    "log_every": 10,
-    "out": "/Users/amalmehta/Desktop/Amals Work/2026/2026_projects/distributed_training_pytorch/runs/single-1"
+    "log_every": 10
    },
    "world": 1,
    "device": "cpu",
@@ -212,8 +211,7 @@ window.RESULTS = {
     "weight_decay": 0.01,
     "seed": 0,
     "data_seed": 1234,
-    "log_every": 10,
-    "out": "/Users/amalmehta/Desktop/Amals Work/2026/2026_projects/distributed_training_pytorch/runs/ddp-2"
+    "log_every": 10
    },
    "world": 2,
    "device": "cpu",
@@ -422,8 +420,7 @@ window.RESULTS = {
     "weight_decay": 0.01,
     "seed": 0,
     "data_seed": 1234,
-    "log_every": 10,
-    "out": "/Users/amalmehta/Desktop/Amals Work/2026/2026_projects/distributed_training_pytorch/runs/ddp-4"
+    "log_every": 10
    },
    "world": 4,
    "device": "cpu",
@@ -658,8 +655,7 @@ window.RESULTS = {
     "weight_decay": 0.01,
     "seed": 0,
     "data_seed": 1234,
-    "log_every": 10,
-    "out": "/Users/amalmehta/Desktop/Amals Work/2026/2026_projects/distributed_training_pytorch/runs/fsdp-2"
+    "log_every": 10
    },
    "world": 2,
    "device": "cpu",
@@ -868,8 +864,7 @@ window.RESULTS = {
     "weight_decay": 0.01,
     "seed": 0,
     "data_seed": 1234,
-    "log_every": 10,
-    "out": "/Users/amalmehta/Desktop/Amals Work/2026/2026_projects/distributed_training_pytorch/runs/fsdp-4"
+    "log_every": 10
    },
    "world": 4,
    "device": "cpu",
@@ -1104,8 +1099,7 @@ window.RESULTS = {
     "weight_decay": 0.01,
     "seed": 0,
     "data_seed": 1234,
-    "log_every": 10,
-    "out": "/Users/amalmehta/Desktop/Amals Work/2026/2026_projects/distributed_training_pytorch/runs/pipeline-2"
+    "log_every": 10
    },
    "world": 2,
    "device": "cpu",
@@ -1315,8 +1309,7 @@ window.RESULTS = {
     "weight_decay": 0.01,
     "seed": 0,
     "data_seed": 1234,
-    "log_every": 10,
-    "out": "/Users/amalmehta/Desktop/Amals Work/2026/2026_projects/distributed_training_pytorch/runs/pipeline-4"
+    "log_every": 10
    },
    "world": 4,
    "device": "cpu",

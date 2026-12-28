@@ -1,6 +1,6 @@
 # Distributed Training Demo
 
-One PyTorch training loop, four ways to split it across processes — single, DDP, FSDP and pipeline — and proof that they all train the exact same model.
+One PyTorch training loop, six ways to split it across processes — single, DDP, FSDP, pipeline, tensor, and tensor with data parallel — with AdamW or Muon, and proof that they all train the exact same model.
 
 [![Distributed Training Demo site](docs/screenshot.png)](https://amalmehta.github.io/DistributedTraining/)
 
@@ -11,7 +11,9 @@ flowchart LR
   S -->|ddp| D["W full copies<br/>B/W rows each<br/>all-reduce gradients"]
   S -->|fsdp| F["W shards of every layer<br/>B/W rows each<br/>all-gather + reduce-scatter"]
   S -->|pipeline| P["W stages of layers<br/>M microbatches<br/>send/recv activations"]
-  A & D & F & P --> L["Identical loss curve"]
+  S -->|tensor| T["1/W of each block's matrices<br/>whole batch<br/>all-reduce inside every block"]
+  S -->|tensor_ddp| TD["copies of the model,<br/>each cut across ranks"]
+  A & D & F & P & T & TD --> L["Identical loss curve"]
 ```
 
 - **Live site:** https://amalmehta.github.io/DistributedTraining/

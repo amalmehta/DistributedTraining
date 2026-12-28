@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Distributed Training Demo</title>
-<meta name="description" content="One PyTorch training loop, four ways to split it across processes: single, DDP, FSDP and pipeline parallel — with real results showing they all train the identical model.">
+<meta name="description" content="One PyTorch training loop, six ways to split it across processes and two optimizers, with real results showing every split trains the same model.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='3' y='5' width='7' height='22' rx='2' fill='%232a78d6'/><rect x='12.5' y='5' width='7' height='22' rx='2' fill='%23eb6834'/><rect x='22' y='5' width='7' height='22' rx='2' fill='%231baf7a'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -14,9 +14,8 @@
 <header class="wrap hero">
   <p class="eyebrow">PyTorch · torchrun · Gloo / NCCL</p>
   <h1>Distributed Training Demo</h1>
-  <p class="lede">One training loop, four ways to split it across processes. Set one flag —
-    <code>--strategy</code> to <code>single</code>, <code>ddp</code>, <code>fsdp</code> or <code>pipeline</code> — and the same transformer trains the same way,
-    to the same numbers.</p>
+  <p class="lede">One training loop, six ways to split it across processes and two optimizers. Set
+    <code>--strategy</code> and <code>--optimizer</code>, and the same transformer trains to the same numbers however it is split.</p>
   <div class="tiles" id="tiles"></div>
 </header>
 
@@ -32,6 +31,7 @@
         <button role="tab" data-s="ddp" aria-selected="true">DDP</button>
         <button role="tab" data-s="fsdp">FSDP</button>
         <button role="tab" data-s="pipeline">Pipeline</button>
+        <button role="tab" data-s="tensor">Tensor</button>
       </div>
       <label class="ctl">Processes
         <select id="worldSel"><option>2</option><option selected>4</option></select>
@@ -56,6 +56,8 @@
       <article><h3><span class="dot s2"></span>DDP — data parallel</h3><p>Every rank holds a full copy of the model and trains on its slice of the batch. Gradients are averaged with an all-reduce, so all copies take the same step.</p></article>
       <article><h3><span class="dot s3"></span>FSDP — fully sharded</h3><p>Like DDP, but each rank stores only 1/W of the weights, gradients and optimizer state. Layers are gathered just in time and freed after use.</p></article>
       <article><h3><span class="dot s4"></span>Pipeline</h3><p>The layers are cut into consecutive stages, one per rank. Microbatches flow through like an assembly line; idle slots at the start and end are the “bubble”.</p></article>
+      <article><h3><span class="dot s5"></span>Tensor parallel</h3><p>Every rank sees the whole batch but holds only a piece of each block’s matrices: its own attention heads and its own hidden units. The ranks add their partial results together inside every block.</p></article>
+      <article><h3><span class="dot s6"></span>Tensor + data parallel</h3><p>Two copies of the model, each cut across two ranks. Each copy trains on its own half of the batch, and matching pieces average their gradients.</p></article>
     </div>
   </section>
 
@@ -75,6 +77,12 @@
       <div class="chart-box"><canvas id="resumeChart" aria-label="Loss of a run that was checkpointed and resumed under another strategy"></canvas></div>
     </figure>
 
+    <figure class="chart-card" id="muonCard" hidden>
+      <figcaption><b>The same runs with Muon</b><span id="muonNote"></span></figcaption>
+      <div class="legend" id="muonLegend"></div>
+      <div class="chart-box tall"><canvas id="muonChart" aria-label="Loss of the Muon runs under every split, compared with AdamW"></canvas></div>
+    </figure>
+
     <figure class="chart-card" id="bf16Card" hidden>
       <figcaption><b>Mixed precision: the same runs in bf16</b><span id="bf16Note"></span></figcaption>
       <div class="legend" id="bf16Legend"></div>
@@ -83,13 +91,13 @@
 
     <div class="grid2">
       <figure class="chart-card">
-        <figcaption><b>Memory held per rank</b><span>Parameters, gradients and Adam state on the busiest rank.</span></figcaption>
+        <figcaption><b>Memory held per rank</b><span>Parameters, gradients and Adam state on the busiest rank. <span id="memNote"></span></span></figcaption>
         <div class="legend" id="memLegend"></div>
-        <div class="chart-box"><canvas id="memChart" aria-label="Memory per rank for each run"></canvas></div>
+        <div class="chart-box rows"><canvas id="memChart" aria-label="Memory per rank for each run"></canvas></div>
       </figure>
       <figure class="chart-card">
-        <figcaption><b>Data each rank sends per step</b><span>Textbook estimate from the communication pattern, in MB.</span></figcaption>
-        <div class="chart-box"><canvas id="commChart" aria-label="Communication per step for each run"></canvas></div>
+        <figcaption><b>Data each rank sends per step</b><span>Textbook estimate from the communication pattern, in MB. <span id="commNote"></span></span></figcaption>
+        <div class="chart-box rows"><canvas id="commChart" aria-label="Communication per step for each run"></canvas></div>
       </figure>
     </div>
 
@@ -110,11 +118,15 @@
 <pre><code><span class="c"># setup (CPU is fine)</span>
 uv venv -p 3.11 .venv
 uv pip install -p .venv/bin/python torch "numpy&lt;2" pytest</code></pre>
-<pre><code><span class="c"># same loop, four strategies</span>
+<pre><code><span class="c"># same loop, six strategies</span>
 .venv/bin/python -m disttrain.train --strategy single
 .venv/bin/torchrun --nproc-per-node 4 -m disttrain.train --strategy ddp
 .venv/bin/torchrun --nproc-per-node 4 -m disttrain.train --strategy fsdp
-.venv/bin/torchrun --nproc-per-node 4 -m disttrain.train --strategy pipeline</code></pre>
+.venv/bin/torchrun --nproc-per-node 4 -m disttrain.train --strategy pipeline
+.venv/bin/torchrun --nproc-per-node 4 -m disttrain.train --strategy tensor
+.venv/bin/torchrun --nproc-per-node 4 -m disttrain.train --strategy tensor_ddp</code></pre>
+<pre><code><span class="c"># Muon: any strategy, add one flag</span>
+.venv/bin/torchrun --nproc-per-node 4 -m disttrain.train --strategy tensor --optimizer muon</code></pre>
 <pre><code><span class="c"># mixed precision: any strategy, add one flag</span>
 .venv/bin/torchrun --nproc-per-node 4 -m disttrain.train --strategy fsdp --precision bf16</code></pre>
 <pre><code><span class="c"># save halfway, finish under another strategy</span>
