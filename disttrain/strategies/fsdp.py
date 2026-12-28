@@ -6,12 +6,14 @@ right after backward, its gradients are reduce-scattered back into shards.
 Memory per rank drops roughly W-fold for the price of extra communication.
 """
 
+import torch
 import torch.distributed as dist
 from torch.distributed.fsdp import FullOptimStateDictConfig, FullStateDictConfig, StateDictType
 from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
 from torch.distributed.fsdp.wrap import ModuleWrapPolicy
 
 from ..model import Block, build_model, lm_loss
+from ..muon import FlatMuon, is_matrix
 from .base import Strategy
 
 
@@ -28,6 +30,9 @@ class FSDPStrategy(Strategy):
         )
         # Built after wrapping, so the optimizer only ever sees (and stores state for) shards.
         self.optimizer = self.make_optimizer(self.model.parameters())
+
+    def make_muon(self):
+        return FlatMuon(self.model.parameters(), self.cfg.lr, self.cfg.weight_decay, self.ctx.rank, self.ctx.world)
 
     def train_step(self, tokens, targets):
         tokens, targets = self.local_rows(tokens, targets)
@@ -58,10 +63,15 @@ class FSDPStrategy(Strategy):
         with self._full_state_dict_type(rank0_only=True):
             params = self.model.state_dict()
             optim = FSDP.optim_state_dict(self.model, self.optimizer)
-        return params, optim.get("state", {})
+        state = optim.get("state", {})
+        if self.cfg.optimizer == "muon":      # matrices have no exp_avg_sq: here it was only filler
+            state = {n: {k: v for k, v in s.items() if not (k == "exp_avg_sq" and is_matrix(n))} for n, s in state.items()}
+        return params, state
 
     def load_full_state(self, params, optim):
         # Every rank loads the full tensors and FSDP keeps only its own shard of each.
+        if self.cfg.optimizer == "muon":      # FSDP wants every parameter in a Block to carry the same state
+            optim = {n: {"exp_avg_sq": torch.zeros_like(s["exp_avg"]), **s} for n, s in optim.items()}
         group = {k: v for k, v in self.optimizer.param_groups[0].items() if k != "params"}
         full_osd = {"state": optim, "param_groups": [{**group, "params": list(params)}]}
         with self._full_state_dict_type(rank0_only=False):
@@ -71,6 +81,6 @@ class FSDPStrategy(Strategy):
 
     def comm_bytes_per_step(self, n_params):
         # All-gather for forward, all-gather again for backward, reduce-scatter grads:
-        # 3 x (W-1)/W of the model size.
+        # 3 x (W-1)/W of the model size. Muon gathers the matrices once more.
         w = self.ctx.world
-        return int(3 * (w - 1) / w * n_params * 4)
+        return int((w - 1) / w * (3 * n_params * 4 + self.matrix_bytes()))

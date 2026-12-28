@@ -8,6 +8,7 @@ import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
 
 from ..model import build_model, lm_loss
+from ..muon import Muon, shared_out
 from .base import Strategy
 
 
@@ -19,6 +20,9 @@ class DDPStrategy(Strategy):
         ids = [self.ctx.local_rank] if self.ctx.device.type == "cuda" else None
         self.model = DDP(model, device_ids=ids)
         self.optimizer = self.make_optimizer(self.model.parameters())
+
+    def make_muon(self):
+        return Muon(self.named_params(), self.cfg.lr, self.cfg.weight_decay, shared_out(self.ctx.rank, self.ctx.world))
 
     def train_step(self, tokens, targets):
         tokens, targets = self.local_rows(tokens, targets)
@@ -34,5 +38,6 @@ class DDPStrategy(Strategy):
 
     def comm_bytes_per_step(self, n_params):
         # Ring all-reduce of fp32 gradients: 2 (W-1)/W of the gradient size.
+        # Muon passes the finished updates around too.
         w = self.ctx.world
-        return int(2 * (w - 1) / w * n_params * 4)
+        return int((w - 1) / w * (2 * n_params * 4 + self.matrix_bytes()))

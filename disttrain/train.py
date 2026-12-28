@@ -4,6 +4,8 @@
     torchrun --nproc-per-node 4 -m disttrain.train --strategy ddp
     torchrun --nproc-per-node 4 -m disttrain.train --strategy fsdp
     torchrun --nproc-per-node 4 -m disttrain.train --strategy pipeline --microbatches 8
+    torchrun --nproc-per-node 4 -m disttrain.train --strategy tensor
+    torchrun --nproc-per-node 4 -m disttrain.train --strategy tensor_ddp --tensor-ranks 2
 
 Stop and resume, even under a different strategy:
 

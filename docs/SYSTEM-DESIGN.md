@@ -3,7 +3,8 @@
 ## What it is
 
 A small PyTorch package that trains one transformer with one training loop, and lets the work be
-split four ways — single process, DDP, FSDP or pipeline — by changing `--strategy`. Runs can be
+split six ways — single process, DDP, FSDP, pipeline, tensor parallel, or tensor and data parallel
+together — by changing `--strategy`. Runs can be
 saved to one checkpoint file and resumed under any strategy and process count, and run in fp32 or
 bf16/fp16 mixed precision with one flag. A static
 website explains each strategy with animated diagrams and shows results from real runs, including
@@ -27,6 +28,8 @@ flowchart LR
     S2["ddp"]
     S3["fsdp"]
     S4["pipeline"]
+    S5["tensor"]
+    S6["tensor_ddp"]
     MODEL["model.py<br/>Embed · Block×N · Head"]
     CK["checkpoint.py<br/>save() · load()"]
   end
@@ -40,14 +43,14 @@ flowchart LR
   CFG --> DU --> LOOP
   DATA --> LOOP
   LOOP --> STRAT
-  STRAT --> S1 & S2 & S3 & S4
-  S1 & S2 & S3 & S4 --> MODEL
+  STRAT --> S1 & S2 & S3 & S4 & S5 & S6
+  S1 & S2 & S3 & S4 & S5 & S6 --> MODEL
   LOOP -- rank 0 --> OUT
   LOOP <--> CK
   CK -- "full_state() / load_full_state()" --> STRAT
   CK -- rank 0 writes --> CKF
   CKF -- every rank reads --> CK
-  BENCH -- launches 7 runs --> TR
+  BENCH -- launches every run --> TR
   BENCH -- launches --> PY
   OUT --> BENCH --> SITE
 ```
@@ -67,6 +70,8 @@ flowchart LR
 | `strategies/ddp.py` | `DistributedDataParallel`; each rank trains on `global_batch / W` rows; gradients are all-reduced during backward. |
 | `strategies/fsdp.py` | `FullyShardedDataParallel` with a `ModuleWrapPolicy({Block})`; the optimizer is created after wrapping so it only sees (and stores Adam state for) local shards. For checkpoints it uses FSDP's full state dict: shards are gathered to rank 0 on save, and each rank keeps only its shard on load. |
 | `strategies/pipeline.py` | A hand-written GPipe schedule: `stage_bounds` cuts the layer list into W stages, each step runs M microbatch forwards then M backwards with blocking `send`/`recv`; the last stage broadcasts the loss. For checkpoints it renames stage-local layers back to their full-model index and pools every stage's piece. |
+| `strategies/tensor.py` | Hand-written tensor parallelism in the style of Megatron-LM (arXiv 1909.08053). Each Block's `qkv` and first MLP matrix are cut by columns, `proj` and the second MLP matrix by rows; two small autograd functions carry the all-reduces. `tensor_ddp` arranges the ranks as a grid of model copies × pieces, with one process group per row and per column. Checkpoints join the pieces into full tensors on save and cut them again on load. |
+| `muon.py` | Muon, written by hand: momentum, then five Newton–Schulz steps that push a matrix's singular values toward 1. Only the matrices inside Blocks use it; everything else stays on AdamW. Each strategy passes in its own way to bring a whole matrix together. |
 | `train.py` | The loop: fetch global batch → `strategy.train_step` → record loss and time. At the end, all ranks' memory/comm reports are gathered and rank 0 writes `metrics.json`. |
 | `scripts/benchmark.py` | Runs single, DDP×2/4, FSDP×2/4, pipeline×2/4 through real `torchrun`, computes each run's max loss gap vs single, runs the checkpoint demo (DDP×4 first half → save → FSDP×2 second half), writes `site/data/results.{json,js}`. |
 | `site/` | Static page. `app.js` draws the strategy diagrams as SVG (rank columns for single/DDP/FSDP; a GPipe time chart with a microbatch slider for pipeline) and the result charts with Chart.js. |
@@ -87,6 +92,22 @@ flowchart LR
   receives activations from rank−1, runs its layers, sends to rank+1. The last stage computes
   `loss / M` per microbatch. Backward goes in reverse with activation gradients. Each stage steps
   its own optimizer.
+- *tensor*: every rank sees the whole batch but holds 1/T of each Block's matrices: its own heads
+  and its own hidden units. Each Block sums the ranks' partial results twice on the way forward
+  and the activation gradients twice on the way back. Everything else is copied on every rank and
+  stays equal because it sees equal gradients.
+- *tensor_ddp*: the same inside each copy; copies train on their own rows, and ranks holding the
+  same piece average gradients.
+
+**A Muon step.** AdamW can update any piece of a matrix alone. Muon can't: its update depends on
+the whole matrix. So each split needs its own way to bring one together:
+
+- *ddp*: every rank already has the whole gradient. Ranks take turns: each orthogonalizes every
+  W-th matrix and broadcasts the answer, so no matrix is worked on twice.
+- *fsdp*: a rank holds a slice of a flattened Block, which can start or end in the middle of a
+  matrix. The slices are gathered, each matrix is updated whole, and each rank keeps its slice.
+- *pipeline*: a stage already has its matrices whole, so nothing is sent.
+- *tensor*, *tensor_ddp*: the cut pieces are gathered, joined, updated and cut again.
 
 **Mixed precision.** With `--precision bf16`, every strategy runs its forward pass and loss
 inside `torch.autocast`: linear layers and attention compute in bf16, while the loss and
@@ -134,13 +155,22 @@ There is no database or server.
   what makes exact equivalence checks possible. Trade-off: the pipeline briefly builds layers it
   then discards; FSDP shards after construction instead of using meta-device init. Both are wrong
   for models that don't fit in one process's memory.
+- **Tensor sums always in fp32.** The partial results are added in fp32 even under bf16, so the
+  extra rounding comes only from the matmuls. Trade-off: twice the bytes bf16 sums would need.
+- **Embeddings and the head are copied, not cut.** Megatron-LM also cuts the vocabulary; with 64
+  tokens there is nothing to gain here. Trade-off: memory per rank falls by less than T.
+- **`qkv` is orthogonalized as three matrices.** It stacks the query, key and value matrices, and
+  they are separate maps. The scaling and weight decay follow Moonlight (arXiv 2502.16982).
+- **Muon costs extra communication.** Every split except the pipeline sends each matrix once more
+  per step than with AdamW. Trade-off: simple and exact, but not the cheapest way at scale.
 - **Pipeline written by hand.** `torch.distributed.pipelining` needs PyTorch ≥ 2.4, which has no
   Intel-Mac build; the hand-written GPipe schedule is also easier to read. Trade-off: GPipe only
   (no 1F1B), blocking send/recv (no compute/comm overlap), activation shape assumed fixed.
 - **FSDP1 API (`FullyShardedDataParallel`) instead of FSDP2 (`fully_shard`).** Same reason: FSDP2
   arrived in PyTorch 2.4. `use_orig_params=False` so `parameters()` yields the local flat shards
   and memory accounting is exact.
-- **Communication volume is a formula, not a measurement.** Gloo has no byte counters. DDP:
+- **Communication volume is a formula, not a measurement.** Gloo has no byte counters. Tensor:
+  four activation-sized all-reduces per Block, 2(T−1)/T × activation each. DDP:
   2(W−1)/W × model; FSDP: 3(W−1)/W × model; pipeline: activation size per boundary, each way.
 - **CPU threads split between local processes**, so a 4-process run doesn't oversubscribe the
   cores. The single run uses PyTorch's default thread count.
@@ -158,7 +188,7 @@ There is no database or server.
   code path). Under bf16 the strategies are no longer bit-identical to each other: rounding
   depends on how the batch and gradient sums are split, so they agree to ~1e-2, not ~1e-6.
 - **fp16 only where it can be tested to make sense.** It needs a GradScaler; across pipeline
-  stages each scaler would have to share one scale and skip decision, so pipeline rejects fp16.
+  stages each scaler would have to share one scale and skip decision, so pipeline rejects fp16. The tensor strategies reject it for the same reason.
 - **Static site with data baked in.** Works on GitHub Pages and from disk; no backend to run.
 
 ## How it's tested
@@ -171,14 +201,23 @@ There is no database or server.
 - the single run's loss goes down;
 - DDP×2, FSDP×2, pipeline×2 and pipeline×4, launched through real `torchrun`, match the
   single-process loss at every step within 1e-4 (in practice ~5e-7);
+- tensor×2, tensor×4 and tensor_ddp×4 (2 pieces × 2 copies) do too, tensor×4 holds a quarter of
+  every cut matrix, and cutting then joining gives back every parameter exactly;
+- Newton–Schulz evens out a matrix's singular values, `qkv` is treated as three matrices, Muon
+  leaves everything outside the Block matrices exactly as AdamW would, and it keeps less state;
+- every split matches Muon in one process at every step within 1e-4, including three FSDP ranks,
+  where shard edges fall inside matrices;
+- a Muon run saved under one strategy resumes under another, and a checkpoint from the other
+  optimizer is refused;
 - FSDP×2 holds at most half the parameters per rank;
 - save at step 3 and resume (single → single) reproduces the uninterrupted losses bit-for-bit;
-- save under DDP×2 → resume FSDP×2, FSDP×2 → pipeline×2, pipeline×2 → single all continue on
+- save under DDP×2 → resume FSDP×2, FSDP×2 → pipeline×2, pipeline×2 → single, FSDP×2 → tensor×2,
+  tensor×2 → single and tensor_ddp×4 → DDP×2 all continue on
   the single-process curve within 1e-4;
 - resuming with a different model shape, or with no steps left, stops with a clear message;
 - bf16 single tracks fp32 within 0.05 and really differs from it; weights and AdamW state stay
   fp32 under bf16;
-- DDP×2, FSDP×2 and pipeline×2 in bf16 track the bf16 single run within 0.02;
+- DDP×2, FSDP×2, pipeline×2 and tensor×2 in bf16 track the bf16 single run within 0.02;
 - fp16 without a GPU stops with a clear message.
 
 The benchmark repeats the equivalence check at full size for every configuration and for the
@@ -196,8 +235,12 @@ The site was checked in a browser at desktop and phone width, light and dark.
   needed here), and on multiple machines must sit on storage every machine can read.
 - fp16 (and all GPU paths) are untested here; bf16 on this CPU is emulated and slower than fp32.
   The fp16 loss scale isn't saved in checkpoints, so a resumed fp16 run restarts its scale.
-- No gradient clipping, no tensor parallelism, and no
-  combined strategies (e.g. pipeline + data parallel).
+- Muon keeps about half of AdamW's state, except under FSDP: a flattened Block needs one state shape,
+  so the unused half is stored as zeros and dropped from checkpoints.
+- The Muon comparison is one seed on a toy task with AdamW's learning rate. It shows the splits agree,
+  not that Muon is the better optimizer.
+- No gradient clipping. The only combined strategy is tensor + data parallel (no pipeline + data
+  parallel).
 - Pipeline: GPipe schedule only, stages balanced by block count rather than measured cost, and
   every stage stores activations for all M microbatches.
 - The pipeline diagram assumes forward and backward take equal time; in reality backward takes

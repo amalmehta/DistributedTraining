@@ -1,6 +1,6 @@
 """Save and resume training from one portable file.
 
-The file holds the whole model and AdamW state under plain TinyGPT names, so a run
+The file holds the whole model and optimizer state under plain TinyGPT names, so a run
 saved with one strategy can resume with any other, at any process count — e.g.
 save under DDP x4, resume under FSDP x2. Batches are rebuilt from the step
 number, so the step is all the data pipeline needs to pick up where it left off.
@@ -48,5 +48,8 @@ def load(path: str, strategy, cfg: Config):
     diff = [f for f in MODEL_FIELDS if ckpt["config"][f] != getattr(cfg, f)]
     if diff:
         raise SystemExit(f"{path}: model shape differs in {', '.join(diff)} — pass the same model flags")
+    saved = ckpt["config"].get("optimizer", "adamw")   # files from before Muon don't say
+    if saved != cfg.optimizer:
+        raise SystemExit(f"{path}: saved with --optimizer {saved}, so its state can't continue under {cfg.optimizer}")
     strategy.load_full_state(ckpt["params"], ckpt["optim"])
     return ckpt["step"], ckpt["saved_by"]

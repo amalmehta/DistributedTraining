@@ -11,6 +11,7 @@ import torch
 
 from ..config import Config
 from ..dist_utils import Context
+from ..muon import Muon
 
 
 def tensor_bytes(tensors):
@@ -42,7 +43,7 @@ class Strategy:
         return 0
 
     # --- checkpointing ---------------------------------------------------------------
-    # The portable format: parameters and AdamW state keyed by their names in a plain
+    # The portable format: parameters and optimizer state keyed by their names in a plain
     # TinyGPT ("layers.1.qkv.weight"), full-size tensors on CPU. Any strategy, at any
     # process count, can write it and read it back.
 
@@ -76,10 +77,20 @@ class Strategy:
     def make_optimizer(self, params):
         if self.cfg.precision == "fp16":
             self.scaler = self.make_scaler()
+        if self.cfg.optimizer == "muon":
+            return self.make_muon()
         return torch.optim.AdamW(params, lr=self.cfg.lr, weight_decay=self.cfg.weight_decay)
 
+    def make_muon(self):
+        """Matrices held whole. Strategies that share or cut them say how to bring one together (muon.py)."""
+        return Muon(self.named_params(), self.cfg.lr, self.cfg.weight_decay)
+
+    def matrix_bytes(self):
+        """The Block matrices in fp32: qkv 3, proj 1, mlp 4 + 4, times d_model squared. 0 when AdamW runs."""
+        return 12 * self.cfg.d_model ** 2 * self.cfg.n_layers * 4 if self.cfg.optimizer == "muon" else 0
+
     # --- mixed precision ---------------------------------------------------------------
-    # Weights, gradients and AdamW state stay fp32. Inside autocast, matmuls and attention
+    # Weights, gradients and optimizer state stay fp32. Inside autocast, matmuls and attention
     # run in bf16/fp16; PyTorch keeps reductions such as the loss in fp32.
 
     def autocast(self):

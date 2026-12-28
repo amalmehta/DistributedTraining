@@ -3,8 +3,9 @@
 import argparse
 from dataclasses import dataclass, asdict, fields
 
-STRATEGIES = ("single", "ddp", "fsdp", "pipeline")
+STRATEGIES = ("single", "ddp", "fsdp", "pipeline", "tensor", "tensor_ddp")
 PRECISIONS = ("fp32", "bf16", "fp16")
+OPTIMIZERS = ("adamw", "muon")
 
 
 @dataclass
@@ -19,8 +20,10 @@ class Config:
     # training
     global_batch: int = 32       # sequences per optimizer step, summed over all ranks
     microbatches: int = 4        # pipeline only: how many pieces each batch is cut into
+    tensor_ranks: int = 2        # tensor_ddp only: how many ranks share one copy of the model
     steps: int = 150
     precision: str = "fp32"      # fp32, or bf16/fp16 mixed precision (weights stay fp32)
+    optimizer: str = "adamw"     # muon: the Block matrices use Muon, the rest AdamW
     lr: float = 3e-3
     weight_decay: float = 0.01
     seed: int = 0                # model init
@@ -45,5 +48,7 @@ def parse_args(argv=None) -> Config:
             kw["choices"] = STRATEGIES
         if f.name == "precision":
             kw["choices"] = PRECISIONS
+        if f.name == "optimizer":
+            kw["choices"] = OPTIMIZERS
         p.add_argument("--" + f.name.replace("_", "-"), dest=f.name, **kw)
     return Config(**vars(p.parse_args(argv)))

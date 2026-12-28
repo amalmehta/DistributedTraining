@@ -19,7 +19,11 @@ RUNS = [("single", 1), ("ddp", 2), ("ddp", 4), ("fsdp", 2), ("fsdp", 4), ("pipel
 RESUME_FROM, RESUME_TO = ("ddp", 4), ("fsdp", 2)
 # Mixed precision: the same loop in bf16, compared with the bf16 single run and with fp32.
 PRECISION_RUNS = [("single", 1), ("ddp", 4), ("fsdp", 4), ("pipeline", 4)]
-PARTS = ("runs", "resume", "precision")
+# Tensor parallel, alone and with data parallel (2 pieces x 2 copies), against the same single run.
+TENSOR_RUNS = [("tensor", 2), ("tensor", 4), ("tensor_ddp", 4)]
+# Muon in place of AdamW, under every split, against Muon in one process.
+MUON_RUNS = [("single", 1), ("ddp", 4), ("fsdp", 4), ("pipeline", 4), ("tensor", 4), ("tensor_ddp", 4)]
+PARTS = ("runs", "resume", "precision", "tensor", "muon")
 
 
 def run(strategy, world, extra, name=None):
@@ -28,7 +32,7 @@ def run(strategy, world, extra, name=None):
     if world == 1:
         cmd = [sys.executable, *train]
     else:
-        cmd = [sys.executable, "-m", "torch.distributed.run", "--standalone",
+        cmd = [sys.executable, "-m", "torch.distributed.run", "--standalone", "--local-addr", "127.0.0.1",
                f"--nproc-per-node={world}", *train]
     print(f"\n=== {strategy} x{world} ===", flush=True)
     subprocess.run(cmd, cwd=ROOT, check=True)
@@ -69,6 +73,31 @@ def precision_runs(steps, fp32_runs):
     }
 
 
+def tensor_runs(extra, base_losses):
+    # No speeds: these can be added on another day than the runs above, on a busier machine.
+    keep = ("world", "losses", "final_loss", "per_rank", "max_diff_vs_single")
+    out = []
+    for s, w in TENSOR_RUNS:
+        r = run(s, w, extra)
+        r["max_diff_vs_single"] = max(abs(a - b) for a, b in zip(r["losses"], base_losses))
+        print(f"{s:>10} x{w}  final {r['final_loss']:.4f}  max |diff| vs single {r['max_diff_vs_single']:.1e}")
+        out.append({"strategy": s, "tensor_ranks": w if s == "tensor" else r["config"]["tensor_ranks"], **{k: r[k] for k in keep}})
+    return out
+
+
+def muon_runs(extra, adamw):
+    runs = [run(s, w, [*extra, "--optimizer", "muon"], f"muon-{s}-{w}") for s, w in MUON_RUNS]
+    base = runs[0]["losses"]
+    keep = ("world", "losses", "final_loss", "per_rank", "max_diff_vs_single")
+    out = []
+    for r in runs:
+        r["max_diff_vs_single"] = max(abs(a - b) for a, b in zip(r["losses"], base))
+        print(f"muon {r['config']['strategy']:>10} x{r['world']}  final {r['final_loss']:.4f} (AdamW {adamw['final_loss']:.4f})  "
+              f"max |diff| vs muon single {r['max_diff_vs_single']:.1e}")
+        out.append({"strategy": r["config"]["strategy"], **{k: r[k] for k in keep}})
+    return out
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--quick", action="store_true", help="10 steps per run")
@@ -97,13 +126,15 @@ def main():
     resume = resume_demo(steps, base) if "resume" in parts else old.get("resume")
     precision = (precision_runs(min(steps, args.precision_steps), results)
                  if "precision" in parts else old.get("precision"))
+    tensor = tensor_runs(extra, base) if "tensor" in parts else old.get("tensor")
+    muon = muon_runs(extra, results[0]) if "muon" in parts else old.get("muon")
     for r in results:
         r["max_diff_vs_single"] = max(abs(a - b) for a, b in zip(r["losses"], base))
         print(f"{r['config']['strategy']:>8} x{r['world']}  final {r['final_loss']:.4f}  "
               f"max |diff| vs single {r['max_diff_vs_single']:.1e}  {r['tokens_per_s']:,.0f} tok/s")
 
     dest.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps({"runs": results, "resume": resume, "precision": precision}, indent=1)
+    payload = json.dumps({"runs": results, "resume": resume, "precision": precision, "tensor": tensor, "muon": muon}, indent=1)
     dest.write_text(payload)
     # Same data as a script, so the site also works when opened straight from disk.
     dest.with_suffix(".js").write_text(f"window.RESULTS = {payload};\n")

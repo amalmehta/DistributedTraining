@@ -14,8 +14,10 @@ disttrain/                    the training package
     ddp.py                    DistributedDataParallel
     fsdp.py                   FullyShardedDataParallel, one shard group per Block
     pipeline.py               hand-written GPipe schedule with send/recv
+    tensor.py                 hand-written tensor parallelism, alone or with data parallel
+  muon.py                     hand-written Muon optimizer, and how each split brings a whole matrix together
 tests/test_disttrain.py       unit tests + "every strategy matches single" via real torchrun
-scripts/benchmark.py          runs 7 fp32 configurations, the checkpoint demo and 4 bf16 runs; writes site/data/results.{json,js}
+scripts/benchmark.py          runs 7 fp32 configurations, the checkpoint demo, 4 bf16 runs, 3 tensor-parallel runs and 6 Muon runs; writes site/data/results.{json,js}
 site/                         the static website (GitHub Pages serves this folder)
   index.html, style.css       page and styling
   app.js                      animated strategy diagrams + Chart.js charts
